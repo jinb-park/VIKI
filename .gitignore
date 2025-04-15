@@ -1,0 +1,9 @@
+*.o
+*.ko
+*.o.d
+*.cache.mk
+Module.symvers
+modules.order
+vm
+lkvm
+target/
