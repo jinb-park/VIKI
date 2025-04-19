@@ -1,4 +1,11 @@
-#include "macro.h"
+#ifndef _SECURITY_VIKI_VMX_H
+#define _SECURITY_VIKI_VMX_H
+
+#include <asm/vmx.h>
+#include <asm/msr-index.h>
+
+#define EAX_EDX_VAL(val, low, high)	((low) | (high) << 32)
+#define EAX_EDX_RET(val, low, high)	"=a" (low), "=d" (high)
 
 struct desc64 {
 	uint16_t limit0;
@@ -7,6 +14,17 @@ struct desc64 {
 	unsigned limit1:4, avl:1, l:1, db:1, g:1, base2:8;
 	uint32_t base3;
 	uint32_t zero1;
+} __attribute__((packed));
+
+struct vmxon_region {
+	unsigned int revision_id;
+	unsigned char data[4092];
+} __attribute__((packed));
+
+struct vmcs_region {
+	unsigned int revision_id;
+	unsigned int abort_indicator;
+	unsigned char data[4088];
 } __attribute__((packed));
 
 static inline unsigned long long notrace __rdmsr1(unsigned int msr)
@@ -81,20 +99,6 @@ static inline uint32_t vmcs_revision_id(void)
 	return __rdmsr1(MSR_IA32_VMX_BASIC);
 }
 
-
-// CH 23.7, Vol 3
-// Enter in VMX mode
-/*
-bool allocVmcsRegion(void) {
-	vmcsRegion = kzalloc(MYPAGE_SIZE,GFP_KERNEL);
-   	if(vmcsRegion==NULL){
-		printk(KERN_INFO "Error allocating vmcs region\n");
-      	return false;
-   	}
-	return true;
-} */
-
-
 static inline int _vmptrld(uint64_t vmcs_pa)
 {
 	uint8_t ret;
@@ -123,13 +127,6 @@ static inline uint64_t get_desc64_base(const struct desc64 *desc)
 		(desc->base0 | ((desc->base1) << 16) | ((desc->base2) << 24));
 }
 
-struct test_jb {
-	int r1;
-	int r2;
-	int r3;
-	int r4;
-};
-
 struct guest_registers {
 	unsigned long rax;
 	unsigned long rbx;
@@ -147,7 +144,6 @@ struct guest_registers {
 	unsigned long r14;
 	unsigned long r15;
 };
-//struct guest_registers gregs;
 
 static inline uint64_t get_cr0(void)
 {
@@ -256,33 +252,10 @@ static inline uint64_t get_idt_base1(void)
 	return idt.address;
 }
 
-// CH 27.2.1, Vol 3
-// Basic VM exit reason
-static inline uint32_t vmExit_reason(void) {
+static inline uint32_t vm_exit_reason(void) {
 	uint32_t exit_reason = vmreadz(VM_EXIT_REASON);
 	exit_reason = exit_reason & 0xffff;
 	return exit_reason;
 }
 
-// Dealloc vmxon region
-static inline bool deallocate_vmxon_region(void) {
-	/*
-	if(vmxonRegion){
-	    kfree(vmxonRegion);
-		return true;
-   	} 
-   	return false; */
-	return true;
-}
-
-/* Dealloc vmcs guest region*/
-static inline bool deallocate_vmcs_region(void) {
-	/*
-	if(vmcsRegion){
-    	printk(KERN_INFO "Freeing allocated vmcs region!\n");
-    	kfree(vmcsRegion);
-		return true;
-	}
-	return false; */
-	return true;
-}
+#endif  /* _SECURITY_VIKI_VMX_H */

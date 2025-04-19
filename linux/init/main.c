@@ -107,8 +107,7 @@ static int kernel_init(void *);
 extern void init_IRQ(void);
 extern void radix_tree_init(void);
 
-extern unsigned long jb_guest_stack;
-int protovirt_start_init(void);
+void viki_start(void);
 
 /*
  * Debug helper: via this flag we know that we are in 'early bootup code'
@@ -405,7 +404,7 @@ static void __init setup_command_line(char *command_line)
 
 static __initdata DECLARE_COMPLETION(kthreadd_done);
 
-void jb_rest_init(void)
+void viki_rest_init(void)
 {
 	rest_init();
 }
@@ -581,7 +580,8 @@ static void __init mm_init(void)
 void __init __weak arch_call_rest_init(void)
 {
 	//rest_init();
-	protovirt_start_init();
+	//protovirt_start_init();
+    viki_start();
 }
 
 asmlinkage __visible void __init start_kernel(void)
