@@ -21,7 +21,7 @@ static unsigned char guest_stack[GUEST_STACK_SIZE] __attribute__((aligned(4096))
 
 void viki_rest_init(void);
 
-static noinline void viki_handle_vmexit(unsigned long reason, struct guest_registers *gr)
+void viki_handle_vmexit(unsigned long reason, struct guest_registers *gr)
 {
 	if (reason == EXIT_REASON_MSR_READ) {
 		unsigned long val = __rdmsr((unsigned int)gr->rcx);
@@ -404,6 +404,12 @@ static inline bool init_vmcs_control(void)
 	procbased_secondary_control_final |= SECONDARY_EXEC_RDTSCP;
 	procbased_secondary_control_final |= SECONDARY_EXEC_ENABLE_INVPCID;
 	procbased_secondary_control_final |= SECONDARY_EXEC_XSAVES;
+
+    // viki-note:
+    // -- TDX mandates the use of X2APIC
+    // -- todo: is there a security benefit in VIKI virtualizing X2APIC?
+    //          roughly thinking, this is not the case, so disable this bit.
+    //procbased_secondary_control_final |= SECONDARY_EXEC_VIRTUALIZE_X2APIC_MODE;
 	procbased_secondary_control_final &= (~SECONDARY_EXEC_ENABLE_EPT); // disable EPT
 
 	// writing the value to control field
