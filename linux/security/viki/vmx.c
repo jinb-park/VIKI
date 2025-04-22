@@ -21,7 +21,8 @@ static unsigned char guest_stack[GUEST_STACK_SIZE] __attribute__((aligned(4096))
 
 void viki_rest_init(void);
 
-void viki_handle_vmexit(unsigned long reason, struct guest_registers *gr)
+void __attribute__((section(".text.viki"))) 
+viki_handle_vmexit(unsigned long reason, struct guest_registers *gr)
 {
 	if (reason == EXIT_REASON_MSR_READ) {
 		unsigned long val = __rdmsr((unsigned int)gr->rcx);
@@ -65,11 +66,11 @@ void viki_handle_vmexit(unsigned long reason, struct guest_registers *gr)
 			vmwrite(GUEST_RIP, vmreadz(GUEST_RIP) + 3);
 		}
 		else {
-			pr_info("viki: CR3_ACCESS - not supported!\n");
+			viki_log_info("viki: CR3_ACCESS - not supported!\n");
 		}
 
 		// skip instruction
-		pr_info("viki: after handle CR3_ACCESS: GUEST_RIP %lx, cr3 val: %lx\n", vmreadz(GUEST_RIP), cr3);
+		viki_log_info("viki: after handle CR3_ACCESS: GUEST_RIP %lx, cr3 val: %lx\n", vmreadz(GUEST_RIP), cr3);
 	}
 	else if (reason == EXIT_REASON_CPUID) {
 		// emulation
@@ -88,11 +89,12 @@ void viki_handle_vmexit(unsigned long reason, struct guest_registers *gr)
 		vmwrite(GUEST_RIP, vmreadz(GUEST_RIP) + 2);
 	}
 	else {
-		pr_info("viki: exit reason %ld not supported\n", reason);
+		viki_log_info("viki: exit reason %ld not supported\n", reason);
 	}
 }
 
-int _vmlaunch(struct guest_registers *gr)
+int __attribute__((section(".text.viki"))) 
+_vmlaunch(struct guest_registers *gr)
 {
 	int ret = 0;
 
@@ -172,11 +174,12 @@ int _vmlaunch(struct guest_registers *gr)
 			     : "memory", "cc", "rbx", "r8", "r9", "r10",
 			       "r11", "r12", "r13", "r14", "r15");
 
-	//pr_info("[JB] gregs rax-%lx, rbx-%lx, rcx-%lx, rdx-%lx, rdi-%lx\n", gr->rax, gr->rbx, gr->rcx, gr->rdx, gr->rdi);
+	//viki_log_info("[JB] gregs rax-%lx, rbx-%lx, rcx-%lx, rdx-%lx, rdi-%lx\n", gr->rax, gr->rbx, gr->rcx, gr->rdx, gr->rdi);
 	return ret;
 }
 
-int _vmresume(struct guest_registers *gr)
+int __attribute__((section(".text.viki"))) 
+_vmresume(struct guest_registers *gr)
 {
 	int ret = 0;
 
@@ -275,7 +278,7 @@ int _vmresume(struct guest_registers *gr)
 			     : "memory", "cc", "rbx", "r8", "r9", "r10",
 			       "r11", "r12", "r13", "r14", "r15");
 
-	//pr_info("[JB] gregs rax-%lx, rbx-%lx, rcx-%lx, rdx-%lx, rdi-%lx\n", gr->rax, gr->rbx, gr->rcx, gr->rdx, gr->rdi);
+	//viki_log_info("[JB] gregs rax-%lx, rbx-%lx, rcx-%lx, rdx-%lx, rdi-%lx\n", gr->rax, gr->rbx, gr->rcx, gr->rdx, gr->rdi);
 	return ret;
 }
 
@@ -530,39 +533,41 @@ static inline bool init_vmcs_control(void)
     vmwrite(GUEST_RSP, (uint64_t)costum_rsp);
     vmwrite(GUEST_RIP, (uint64_t)costum_rip);
 
-	pr_info("viki: before launch: GUEST_RSP: %lx, GUEST_RIP: %lx, GUEST_CR3: %lx\n", vmreadz(GUEST_RSP), vmreadz(GUEST_RIP), vmreadz(GUEST_CR3));
+	viki_log_info("viki: before launch: GUEST_RSP: %lx, GUEST_RIP: %lx, GUEST_CR3: %lx\n", vmreadz(GUEST_RSP), vmreadz(GUEST_RIP), vmreadz(GUEST_CR3));
 	return true;
 }
 
-void vm_launch_loop(void){
+void __attribute__((section(".text.viki"))) 
+vm_launch_loop(void)
+{
 	unsigned long exit_reason;
 	unsigned long flags;
 	int vmlaunch_status;
 
 	vmlaunch_status = _vmlaunch(&gregs);
 	if (vmlaunch_status != 0){
-		pr_err("viki: vmlaunch error!\n");
+		viki_log_err("viki: vmlaunch error!\n");
 		return;
 	}
 	exit_reason = (unsigned long)vm_exit_reason();	
 	viki_handle_vmexit(exit_reason, &gregs);
 
-    pr_info("viki: vmlaunch VM exit reason is %lu!\n", exit_reason);
-	pr_info("viki: after vmlaunch: GUEST_RSP: %lx, GUEST_RIP: %lx\n", vmreadz(GUEST_RSP), vmreadz(GUEST_RIP));
+    viki_log_info("viki: vmlaunch VM exit reason is %lu!\n", exit_reason);
+	viki_log_info("viki: after vmlaunch: GUEST_RSP: %lx, GUEST_RIP: %lx\n", vmreadz(GUEST_RSP), vmreadz(GUEST_RIP));
 
     // main loop with vmresume
 	do {
 		vmlaunch_status = _vmresume(&gregs);
 		if (vmlaunch_status != 0) {
-			pr_err("viki: VMRESUME failed!\n");
+			viki_log_err("viki: VMRESUME failed!\n");
 			break;
 		}
 
 		exit_reason = (unsigned long)vm_exit_reason();
 		viki_handle_vmexit(exit_reason, &gregs);
         
-        //pr_info("viki: VM exit reason is %lu!\n", exit_reason);
-		//pr_info("viki: after vmresume: GUEST_RSP: %lx, GUEST_RIP: %lx\n", vmreadz(GUEST_RSP), vmreadz(GUEST_RIP));
+        //viki_log_info("viki: VM exit reason is %lu!\n", exit_reason);
+		//viki_log_info("viki: after vmresume: GUEST_RSP: %lx, GUEST_RIP: %lx\n", vmreadz(GUEST_RSP), vmreadz(GUEST_RIP));
 	} while (1);
 
 	return;
@@ -574,39 +579,44 @@ static inline bool do_vmxoff(void)
 	return true;
 }
 
-bool viki_check_env(void)
+bool __attribute__((section(".text.viki"))) 
+viki_check_env(void)
 {
     bool ret = check_vmx_support();
     if (!ret)
-        pr_err("viki: vmx is not supported\n");
+        viki_log_err("viki: vmx is not supported\n");
     return ret;
 }
 
-bool viki_enter(void)
+bool __attribute__((section(".text.viki"))) 
+viki_enter(void)
 {
     bool ret = do_vmxon();
     if (!ret)
-        pr_err("viki: vmxon failed\n");
+        viki_log_err("viki: vmxon failed\n");
     return ret;
 }
 
-bool viki_alloc(void)
+bool __attribute__((section(".text.viki"))) 
+viki_alloc(void)
 {
     bool ret = alloc_and_set_vmcs();
     if (!ret)
-        pr_err("viki: viki_alloc failed\n");
+        viki_log_err("viki: viki_alloc failed\n");
     return ret;
 }
 
-bool viki_init_ctrl(void)
+bool __attribute__((section(".text.viki"))) 
+viki_init_ctrl(void)
 {
     bool ret = init_vmcs_control();
     if (!ret)
-        pr_err("viki: viki_init_ctrl failed\n");
+        viki_log_err("viki: viki_init_ctrl failed\n");
     return ret;
 }
 
-bool viki_run(void)
+bool __attribute__((section(".text.viki"))) 
+viki_run(void)
 {
     vm_launch_loop();
 
@@ -614,7 +624,8 @@ bool viki_run(void)
     return false;
 }
 
-bool viki_exit(void)
+bool __attribute__((section(".text.viki"))) 
+viki_exit(void)
 {
     return do_vmxoff();
 }

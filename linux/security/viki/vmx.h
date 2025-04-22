@@ -3,6 +3,7 @@
 
 #include <asm/vmx.h>
 #include <asm/msr-index.h>
+#include "log.h"
 
 #define EAX_EDX_VAL(val, low, high)	((low) | (high) << 32)
 #define EAX_EDX_RET(val, low, high)	"=a" (low), "=d" (high)

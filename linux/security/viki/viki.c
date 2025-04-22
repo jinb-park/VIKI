@@ -19,6 +19,8 @@
 #include <linux/slab.h>
 #include "viki.h"
 
+extern char _viki_text_start[], _viki_text_end[];
+
 // viki_check_env
 // - check if it has proper virtualization hardware support
 bool __weak viki_check_env(void)
@@ -61,29 +63,51 @@ bool __weak viki_exit(void)
 	return false;
 }
 
-void viki_start(void)
+
+/*
+ * Isolation: code region isolation
+ *
+ * -- code-level audit: ensure the followings.
+ *   (1) We force vm_launch_loop() to invoke functions of
+ *      which non-inline functions that reside in .text.viki
+ *      and which kernel inline functions
+ *   (2) We also have to make sure that
+ *      kernel inline functions don't invoke non-inline functions
+ *   (3) .text.viki resides in a section that is isolated from the others.
+ *      it can be done through a linker script modification.
+ * 
+ * -- binary-level audit: ensure the followings.
+ *   (1) ensure vm_launch_loop() has no call to outside of VIKI
+ * 
+ * Isolation: static control flow
+ * -- no use of function pointer
+ * -- no use of goto
+ * 
+*/
+void __attribute__((section(".text.viki"))) 
+viki_start(void)
 {
-	pr_info("viki: viki_start start\n");
+	viki_log_info("viki: viki_start start\n");
 
 	if (!viki_check_env())
 		return;
-	pr_info("viki: viki_check_env done\n");
+	viki_log_info("viki: viki_check_env done\n");
 
 	if (!viki_enter())
 		return;
-	pr_info("viki: viki_enter done\n");
+	viki_log_info("viki: viki_enter done\n");
 	
 	if (!viki_alloc())
 		return;
-	pr_info("viki: viki_alloc done\n");
+	viki_log_info("viki: viki_alloc done\n");
 
 	if (!viki_init_ctrl())
 		return;
-	pr_info("viki: viki_init_ctrl done\n");
+	viki_log_info("viki: viki_init_ctrl done\n");
 
 	// main loop
 	viki_run();
-	pr_info("viki: viki_run exit\n");
+	viki_log_info("viki: viki_run exit\n");
 
 	// viki-note:
 	// we do clean-up here only when something went wrong with viki_run()
