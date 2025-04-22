@@ -6,23 +6,31 @@
 #include <asm/processor.h>
 #include <asm/io.h>
 #include "vmx.h"
+#include "attr.h"
 
-static struct vmxon_region g_vmxon_region __attribute__((aligned(4096))) = {0};
-static struct vmcs_region g_vmcs_region __attribute__((aligned(4096))) = {0};
-static unsigned char viki_msr_bitmap[4096] __attribute__((aligned(4096))) = {0,};
-static bool g_vmlaunch_status = true;
+// -------------- VIKI data start ---------------------
+static struct vmxon_region g_vmxon_region VIKI_DATA_ALIGNED = {0};
+static struct vmcs_region g_vmcs_region VIKI_DATA_ALIGNED = {0};
+static unsigned char viki_msr_bitmap[4096] VIKI_DATA_ALIGNED = {0,};
 
 // todo: it's limited to single cpu now. we should support SMP later.
-static struct guest_registers gregs;
+static struct guest_registers gregs VIKI_DATA_ALIGNED = {0};
 
 // guest vm stack
-#define GUEST_STACK_SIZE (1024 * 1024 * 64)
-static unsigned char guest_stack[GUEST_STACK_SIZE] __attribute__((aligned(4096))) = {0,};
+#define GUEST_STACK_SIZE (1024 * 1024 * 32)
+static unsigned char viki_guest_stack[GUEST_STACK_SIZE] VIKI_DATA_ALIGNED = {0,};
+// ------------- VIKI data end ---------------------------
 
 void viki_rest_init(void);
 
-void __attribute__((section(".text.viki"))) 
-viki_handle_vmexit(unsigned long reason, struct guest_registers *gr)
+static inline void viki_test_print_rsp(void)
+{
+	unsigned long current_rsp = 0;
+	asm volatile("mov %%rsp, %[current_rsp]" : [current_rsp]"=r"(current_rsp));
+	viki_log_info("viki: current rsp: %lx\n", current_rsp);
+}
+
+void VIKI_CODE viki_handle_vmexit(unsigned long reason, struct guest_registers *gr)
 {
 	if (reason == EXIT_REASON_MSR_READ) {
 		unsigned long val = __rdmsr((unsigned int)gr->rcx);
@@ -93,8 +101,7 @@ viki_handle_vmexit(unsigned long reason, struct guest_registers *gr)
 	}
 }
 
-int __attribute__((section(".text.viki"))) 
-_vmlaunch(struct guest_registers *gr)
+int VIKI_CODE _vmlaunch(struct guest_registers *gr)
 {
 	int ret = 0;
 
@@ -178,8 +185,7 @@ _vmlaunch(struct guest_registers *gr)
 	return ret;
 }
 
-int __attribute__((section(".text.viki"))) 
-_vmresume(struct guest_registers *gr)
+int VIKI_CODE _vmresume(struct guest_registers *gr)
 {
 	int ret = 0;
 
@@ -528,7 +534,7 @@ static inline bool init_vmcs_control(void)
 	vmwrite(MSR_BITMAP, virt_to_phys(viki_msr_bitmap));
 
 	// setting up rip and rsp for guest
-    costum_rsp = &guest_stack[GUEST_STACK_SIZE];
+    costum_rsp = &viki_guest_stack[GUEST_STACK_SIZE];
     costum_rip = viki_rest_init;
     vmwrite(GUEST_RSP, (uint64_t)costum_rsp);
     vmwrite(GUEST_RIP, (uint64_t)costum_rip);
@@ -537,8 +543,7 @@ static inline bool init_vmcs_control(void)
 	return true;
 }
 
-void __attribute__((section(".text.viki"))) 
-vm_launch_loop(void)
+void VIKI_CODE vm_launch_loop(void)
 {
 	unsigned long exit_reason;
 	unsigned long flags;
@@ -554,6 +559,7 @@ vm_launch_loop(void)
 
     viki_log_info("viki: vmlaunch VM exit reason is %lu!\n", exit_reason);
 	viki_log_info("viki: after vmlaunch: GUEST_RSP: %lx, GUEST_RIP: %lx\n", vmreadz(GUEST_RSP), vmreadz(GUEST_RIP));
+	viki_test_print_rsp();
 
     // main loop with vmresume
 	do {
@@ -579,8 +585,7 @@ static inline bool do_vmxoff(void)
 	return true;
 }
 
-bool __attribute__((section(".text.viki"))) 
-viki_check_env(void)
+bool VIKI_CODE viki_check_env(void)
 {
     bool ret = check_vmx_support();
     if (!ret)
@@ -588,8 +593,7 @@ viki_check_env(void)
     return ret;
 }
 
-bool __attribute__((section(".text.viki"))) 
-viki_enter(void)
+bool VIKI_CODE viki_enter(void)
 {
     bool ret = do_vmxon();
     if (!ret)
@@ -597,8 +601,7 @@ viki_enter(void)
     return ret;
 }
 
-bool __attribute__((section(".text.viki"))) 
-viki_alloc(void)
+bool VIKI_CODE viki_alloc(void)
 {
     bool ret = alloc_and_set_vmcs();
     if (!ret)
@@ -606,8 +609,7 @@ viki_alloc(void)
     return ret;
 }
 
-bool __attribute__((section(".text.viki"))) 
-viki_init_ctrl(void)
+bool VIKI_CODE viki_init_ctrl(void)
 {
     bool ret = init_vmcs_control();
     if (!ret)
@@ -615,8 +617,7 @@ viki_init_ctrl(void)
     return ret;
 }
 
-bool __attribute__((section(".text.viki"))) 
-viki_run(void)
+bool VIKI_CODE viki_run(void)
 {
     vm_launch_loop();
 
@@ -624,8 +625,7 @@ viki_run(void)
     return false;
 }
 
-bool __attribute__((section(".text.viki"))) 
-viki_exit(void)
+bool VIKI_CODE viki_exit(void)
 {
     return do_vmxoff();
 }

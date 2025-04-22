@@ -374,6 +374,13 @@ SECTIONS
 		*(BSS_MAIN)
 		BSS_DECRYPTED
 		. = ALIGN(PAGE_SIZE);
+
+		. = ALIGN(PAGE_SIZE);
+		_viki_data_start = .;
+		*(.bss.viki)
+		. = ALIGN(PAGE_SIZE);
+		_viki_data_end = .;
+
 		__bss_stop = .;
 	}
 
