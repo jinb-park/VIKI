@@ -23,17 +23,51 @@
 extern char _viki_text_start[], _viki_text_end[];
 extern char _viki_data_start[], _viki_data_end[];
 
-// host stack
+// host data
 #define HOST_STACK_SIZE (1024 * 1024)
 #define HOST_STACK_START (1024 * 512)
 static unsigned char viki_host_stack[HOST_STACK_SIZE] VIKI_DATA_ALIGNED = {0,};
+static struct viki_guest_ram g_guest_ram VIKI_DATA = {0,};
 
+extern struct resource iomem_resource;
+
+static int viki_store_resource_info(struct resource *res, void *data)
+{
+	unsigned int idx = g_guest_ram.num_regions;
+	struct viki_guest_ram_region *region = (struct viki_guest_ram_region *)&g_guest_ram.regions[idx];
+
+	if (idx >= ARRAY_SIZE(g_guest_ram.regions)) {
+		viki_log_err("viki: no more ram regions\n");
+		return 0;
+	}
+
+	// inclusive address
+	// -- e.g., 0x1000-0x9fbff (size: 0x9fbff - 0x1000 + 0x1)
+	region->start = res->start;
+	region->end = res->end; 
+	g_guest_ram.num_regions++;
+	viki_log_info("viki: ram region added %lx-%lx\n", region->start, region->end);
+    return 0;
+}
+
+static void viki_traverse_iomem_tree(void)
+{
+    walk_iomem_res_desc(IORES_DESC_NONE, IORESOURCE_MEM | IORESOURCE_BUSY, 0, -1, NULL, viki_store_resource_info);
+}
+
+// --------------------- VIKI for x86 -----------------------
 // viki_change_stack for x86
 static inline void viki_change_stack(void)
 {
 	unsigned long host_stack_addr = (unsigned long)viki_host_stack + HOST_STACK_START;
 	asm volatile("mov %[stack], %%rsp" : : [stack]"r"(host_stack_addr) : "memory");
 }
+
+static inline void viki_set_guest_ram_info(struct viki_guest_ram *ram)
+{
+	memset(ram, 0, sizeof(*ram));
+}
+// -----------------------------------------------------------
 
 // viki_check_env
 // - check if it has proper virtualization hardware support
@@ -108,6 +142,8 @@ void VIKI_CODE viki_start(void)
 
 	viki_change_stack();
 	viki_log_info("viki: viki_change_stack done\n");
+
+	viki_traverse_iomem_tree();
 
 	if (!viki_check_env())
 		return;
