@@ -28,6 +28,48 @@ struct vmcs_region {
 	unsigned char data[4088];
 } __attribute__((packed));
 
+// ----- EPT handling start --------
+// 8 bytes
+struct ept_entry {
+	unsigned long val;
+} __attribute__((packed));
+
+// 4096 bytes
+struct viki_ept {
+	struct ept_entry entries[512];
+} __attribute__((packed));
+
+// permision[0:2] - 3bits
+#define EPT_ENTRY_PERMISSION_SHIFT (0)
+#define EPT_ENTRY_PERMISSION_BITS (3)
+#define EPT_ENTRY_PERMISSION_MASK ( ((1 << EPT_ENTRY_PERMISSION_BITS) - 1) )
+
+// memory_type[3:5] - 3bits
+#define EPT_ENTRY_MEMORY_TYPE_SHIFT (3)
+#define EPT_ENTRY_MEMORY_TYPE_BITS (3)
+#define EPT_ENTRY_MEMORY_TYPE_MASK ( ( (1 << EPT_ENTRY_MEMORY_TYPE_BITS) - 1) << EPT_ENTRY_MEMORY_TYPE_SHIFT )
+
+// flags1[6:11] - 6bits
+//#define EPT_ENTRY_FLAGS1_MASK (0xfc0) 
+#define EPT_ENTRY_FLAGS1_SHIFT (6)
+#define EPT_ENTRY_FLAGS1_BITS (6)
+#define EPT_ENTRY_FLAGS1_MASK ( ( (1 << EPT_ENTRY_FLAGS1_BITS) - 1) << EPT_ENTRY_FLAGS1_SHIFT )
+
+// pfn[12:58] - 47bits
+#define EPT_ENTRY_PFN_SHIFT (12)
+#define EPT_ENTRY_PFN_BITS (47)
+#define EPT_ENTRY_PFN_MASK (0x07FFFFFFFFFFFF000) 
+//#define EPT_ENTRY_PFN_MASK ( ( (unsigned long)(1 << EPT_ENTRY_PFN_BITS) - 1) << EPT_ENTRY_PFN_SHIFT )
+
+// flags2[59:63] - 5bits
+#define EPT_ENTRY_FLAGS2_SHIFT (59)
+#define EPT_ENTRY_FLAGS2_BITS (5)
+#define EPT_ENTRY_FLAGS2_MASK (0xF800000000000000)
+
+#define PML4_SIZE ((unsigned long)(1024UL * 1024 * 1024 * 512))
+#define PDPT_SIZE ((unsigned long)(1024UL * 1024 * 1024))
+// ----- EPT handling end --------
+
 static inline unsigned long long notrace __rdmsr1(unsigned int msr)
 {
 	DECLARE_ARGS(val, low, high);

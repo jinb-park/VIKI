@@ -8,6 +8,8 @@
 #include "vmx.h"
 #include "attr.h"
 
+#define EPT_ON  // flag to control EPT
+
 // -------------- VIKI data start ---------------------
 static struct vmxon_region g_vmxon_region VIKI_DATA_ALIGNED = {0};
 static struct vmcs_region g_vmcs_region VIKI_DATA_ALIGNED = {0};
@@ -19,9 +21,57 @@ static struct guest_registers gregs VIKI_DATA_ALIGNED = {0};
 // guest vm stack
 #define GUEST_STACK_SIZE (1024 * 1024 * 32)
 static unsigned char viki_guest_stack[GUEST_STACK_SIZE] VIKI_DATA_ALIGNED = {0,};
+
+// ept
+struct viki_ept g_pml4 VIKI_DATA_ALIGNED = {0,};
+struct viki_ept g_pdpt VIKI_DATA_ALIGNED = {0,};
 // ------------- VIKI data end ---------------------------
 
 void viki_rest_init(void);
+
+// -------------- EPT handling start ---------------------
+static inline bool ept_set_rwx(unsigned long start_pa, unsigned long end_pa)
+{
+	unsigned long pml4_entry = 0x0;
+	unsigned long pdpt_entry = 0x0;
+	unsigned long pdpt_addr = 0x0;
+
+	unsigned long permission = 0x7;
+	unsigned long memory_type = 0x0;
+	unsigned long page_size_bit = 0x80; // 1 << 7
+	int i;
+
+	if ((start_pa % PML4_SIZE != 0) || (end_pa % PML4_SIZE != 0)) {
+		viki_log_err("viki: pa is not aligned with PML4_SIZE\n");
+		return false;
+	}
+	if (((end_pa - start_pa) / PML4_SIZE) != 1) {
+		viki_log_err("viki: only supports 512GB\n");
+		return false;
+	}
+
+	// we all do identity mapping where gpa == pa
+	// 1. PML4 mapping. One PML4 entry is for 512gb
+	pml4_entry |= permission;
+	pml4_entry |= (unsigned long)virt_to_phys(&g_pdpt);
+	g_pml4.entries[0].val = pml4_entry;
+
+	// 2. PDPT mapping. One entry is for 1gb
+	// identity mapping here
+	for (pdpt_addr = 0x0, i = 0; pdpt_addr < PML4_SIZE; pdpt_addr += PDPT_SIZE, i++) {
+		pdpt_entry = 0x0;
+		pdpt_entry |= pdpt_addr;  // phy_address setting
+		pdpt_entry |= permission;
+		pdpt_entry |= page_size_bit;
+
+		g_pdpt.entries[i].val = pdpt_entry;
+		//g_pdpt.entries[i].val = 0x00; // test: it should trigger VM exit reason 48 (EXIT_REASON_EPT_VIOLATION)
+	}
+
+	viki_log_info("viki: ept_set_rwx end: %lx - %lx\n", start_pa, end_pa);
+	return true;
+}
+// -------------- EPT handling end ---------------------
 
 static inline void viki_test_print_rsp(void)
 {
@@ -369,6 +419,17 @@ static inline bool alloc_and_set_vmcs(void)
 	return true;
 }
 
+static inline unsigned long get_eptp(void)
+{
+	// EPTP
+	// | phy address of PML4 root table | flags (12-bit) |
+	unsigned long eptp = 0;
+	eptp |= (unsigned long)virt_to_phys(&g_pml4);
+	eptp |= (unsigned long)0x6;  // bit[0-2]: memory type: 0x6 is for write-back
+	eptp |= (unsigned long)(3 << 3);  // bit[3-5]: the number of translation levels (4 is the most common)
+	return eptp;
+}
+
 static inline bool init_vmcs_control(void)
 {
     void *costum_rip;
@@ -413,13 +474,17 @@ static inline bool init_vmcs_control(void)
 	procbased_secondary_control_final |= SECONDARY_EXEC_RDTSCP;
 	procbased_secondary_control_final |= SECONDARY_EXEC_ENABLE_INVPCID;
 	procbased_secondary_control_final |= SECONDARY_EXEC_XSAVES;
+#ifdef EPT_ON
+	procbased_secondary_control_final |= SECONDARY_EXEC_ENABLE_EPT;
+#else
+	procbased_secondary_control_final &= (~SECONDARY_EXEC_ENABLE_EPT); // disable EPT
+#endif
 
     // viki-note:
     // -- TDX mandates the use of X2APIC
     // -- todo: is there a security benefit in VIKI virtualizing X2APIC?
     //          roughly thinking, this is not the case, so disable this bit.
     //procbased_secondary_control_final |= SECONDARY_EXEC_VIRTUALIZE_X2APIC_MODE;
-	procbased_secondary_control_final &= (~SECONDARY_EXEC_ENABLE_EPT); // disable EPT
 
 	// writing the value to control field
 	vmwrite(PIN_BASED_VM_EXEC_CONTROL, pinbased_control_final);
@@ -539,6 +604,13 @@ static inline bool init_vmcs_control(void)
     vmwrite(GUEST_RSP, (uint64_t)costum_rsp);
     vmwrite(GUEST_RIP, (uint64_t)costum_rip);
 
+#ifdef EPT_ON
+	vmwrite(EPT_POINTER, get_eptp());
+	viki_log_info("viki: ept is on\n");
+#else
+	viki_log_info("viki: ept is off\n");
+#endif
+
 	viki_log_info("viki: before launch: GUEST_RSP: %lx, GUEST_RIP: %lx, GUEST_CR3: %lx\n", vmreadz(GUEST_RSP), vmreadz(GUEST_RIP), vmreadz(GUEST_CR3));
 	return true;
 }
@@ -611,10 +683,14 @@ bool VIKI_CODE viki_alloc(void)
 
 bool VIKI_CODE viki_init_ctrl(void)
 {
-    bool ret = init_vmcs_control();
-    if (!ret)
+	if (!ept_set_rwx(0, PML4_SIZE)) {
+		return false;
+	}
+	if (!init_vmcs_control()) {
         viki_log_err("viki: viki_init_ctrl failed\n");
-    return ret;
+		return false;
+	}
+    return true;
 }
 
 bool VIKI_CODE viki_run(void)

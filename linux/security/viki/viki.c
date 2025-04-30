@@ -23,11 +23,16 @@
 extern char _viki_text_start[], _viki_text_end[];
 extern char _viki_data_start[], _viki_data_end[];
 
-// host data
+// -------------- VIKI data start ---------------------
 #define HOST_STACK_SIZE (1024 * 1024)
 #define HOST_STACK_START (1024 * 512)
+
+// viki host stack
 static unsigned char viki_host_stack[HOST_STACK_SIZE] VIKI_DATA_ALIGNED = {0,};
+
+// viki guest ram info
 static struct viki_guest_ram g_guest_ram VIKI_DATA = {0,};
+// -------------- VIKI data end ---------------------
 
 extern struct resource iomem_resource;
 
