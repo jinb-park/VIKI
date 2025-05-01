@@ -405,10 +405,15 @@ static void __init setup_command_line(char *command_line)
 static __initdata DECLARE_COMPLETION(kthreadd_done);
 
 //extern unsigned long viki_test_data;
+extern unsigned char viki_test_protected_data[4096];
 void viki_rest_init(void)
 {
 	// test write: it must cause an EPT violation when EPT is on
 	//viki_test_data = 12;
+	pr_info("viki: viki_test_protected_data %02x\n", viki_test_protected_data[0]);
+
+	// test write: it must cause an EPT violation when EPT is on
+	//viki_test_protected_data[0] = 0x77;
 
 	rest_init();
 }

@@ -34,6 +34,10 @@ static unsigned char viki_host_stack[HOST_STACK_SIZE] VIKI_DATA_ALIGNED = {0,};
 static struct viki_guest_ram g_guest_ram VIKI_DATA = {0,};
 // -------------- VIKI data end ---------------------
 
+// -------------- VIKI protected data start ---------------------
+unsigned char viki_test_protected_data[4096] __attribute__((aligned(4096))) = {0x11, 0x00,};
+// -------------- VIKI protected data end ---------------------
+
 extern struct resource iomem_resource;
 
 static int viki_store_resource_info(struct resource *res, void *data)
@@ -116,6 +120,23 @@ bool __weak viki_exit(void)
 	return false;
 }
 
+// arch_viki_protected_data
+// - set page table permission for the region
+bool __weak arch_viki_protected_data(struct viki_protected_region *region)
+{
+	return false;
+}
+
+bool VIKI_CODE viki_protect_data(void)
+{
+	struct viki_protected_region region;
+
+	region.start = (unsigned long)virt_to_phys(&viki_test_protected_data);
+	region.size = sizeof(viki_test_protected_data);
+
+	return arch_viki_protected_data(&region);
+}
+
 /*
  * Isolation: code region isolation
  *
@@ -165,6 +186,10 @@ void VIKI_CODE viki_start(void)
 	if (!viki_init_ctrl())
 		return;
 	viki_log_info("viki: viki_init_ctrl done\n");
+
+	if (!viki_protect_data())
+		return;
+	viki_log_info("viki: viki_protect_data done\n");
 
 	// main loop
 	viki_run();

@@ -7,6 +7,7 @@
 #include <asm/io.h>
 #include "vmx.h"
 #include "attr.h"
+#include <linux/bug.h>
 
 #define EPT_ON  // flag to control EPT
 
@@ -18,12 +19,16 @@ static unsigned char viki_msr_bitmap[4096] VIKI_DATA_ALIGNED = {0,};
 // todo: it's limited to single cpu now. we should support SMP later.
 static struct guest_registers gregs VIKI_DATA_ALIGNED = {0};
 
-// ept
+// ept to isolate VIKI code/data region
 struct viki_ept g_pml4 VIKI_DATA_ALIGNED = {0,};
 struct viki_ept g_pdpt VIKI_DATA_ALIGNED = {0,};
 struct viki_ept g_pd VIKI_DATA_ALIGNED = {0,};
 struct viki_ept g_pt_code VIKI_DATA_ALIGNED = {0,};
 struct viki_ept g_pt_data VIKI_DATA_ALIGNED = {0,};
+
+// ept to further protect kernel data/code (preallocated ones)
+// -- currently, for testing purpose, we only support only one kernel data
+struct viki_ept viki_prot_pt VIKI_DATA_ALIGNED = {0,};
 
 // test data
 unsigned long viki_test_data VIKI_DATA = 0;
@@ -189,6 +194,63 @@ static inline bool viki_ept_set(unsigned long start_pa, unsigned long end_pa)
 	}
 
 	viki_log_info("viki: viki_ept_set end: %lx - %lx\n", start_pa, end_pa);
+	return true;
+}
+
+static inline bool viki_protected_ept_set(struct viki_protected_region *region)
+{
+	unsigned long start_pa = region->start;
+	unsigned long end_pa = start_pa + region->size;
+	unsigned long permission_rwx = 0x7;
+	unsigned long permission_rw = 0x3;
+	unsigned long permission_r = 0x1;
+	unsigned long page_size_bit = 0x80; // 1 << 7
+	unsigned long addr, addr_offset, idx, entry;
+	int i;
+
+	// check if this region is already covered by g_pt_data.
+	addr = g_pt_data.entries[0].val & 0xfffffffffffff000;
+
+	// covered
+	if (start_pa >= addr && end_pa < (addr + PD_SIZE)) {
+		addr_offset = (start_pa & 0xfffffffffffff000) - addr;
+		idx = addr_offset / PAGE_SIZE;
+
+		BUG_ON(addr_offset % PAGE_SIZE != 0);
+
+		entry = 0x0;
+		entry |= (start_pa & 0xfffffffffffff000);
+		entry |= permission_r;
+		g_pt_data.entries[idx].val = entry;
+
+		viki_log_info("viki: protected data region (covered) %lx - %lx, idx %ld\n", start_pa, end_pa, idx);
+	}
+	// not covered
+	else {
+		// find a PT table index for "start_pa"
+		idx = (unsigned long)(start_pa >> 21);  // get the index at PT table
+
+		// build a PM entry
+		entry = 0x0;
+		entry |= (unsigned long)virt_to_phys(&viki_prot_pt);
+		entry |= permission_rwx;
+		g_pd.entries[idx].val = entry;
+
+		// build a PT table
+		for (addr = (unsigned long)(idx * PD_SIZE), i = 0; addr < (unsigned long)((idx + 1) * PD_SIZE); addr += PT_SIZE, i++) {
+			entry = 0x0;
+			entry |= addr;
+			if (start_pa >= addr && end_pa <= (addr + PT_SIZE))
+				entry |= permission_r;
+			else
+				entry |= permission_rw;
+			entry |= page_size_bit;
+			viki_prot_pt.entries[i].val = entry;
+		}
+
+		viki_log_info("viki: protected data region (covered) %lx - %lx, idx %ld\n", start_pa, end_pa, idx);
+	}
+
 	return true;
 }
 // -------------- EPT handling end ---------------------
@@ -815,6 +877,11 @@ bool VIKI_CODE viki_init_ctrl(void)
 		return false;
 	}
     return true;
+}
+
+bool VIKI_CODE arch_viki_protected_data(struct viki_protected_region *region)
+{
+	return viki_protected_ept_set(region);
 }
 
 bool VIKI_CODE viki_run(void)
