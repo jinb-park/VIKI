@@ -404,8 +404,12 @@ static void __init setup_command_line(char *command_line)
 
 static __initdata DECLARE_COMPLETION(kthreadd_done);
 
+//extern unsigned long viki_test_data;
 void viki_rest_init(void)
 {
+	// test write: it must cause an EPT violation when EPT is on
+	//viki_test_data = 12;
+
 	rest_init();
 }
 
@@ -580,7 +584,6 @@ static void __init mm_init(void)
 void __init __weak arch_call_rest_init(void)
 {
 	//rest_init();
-	//protovirt_start_init();
     viki_start();
 }
 

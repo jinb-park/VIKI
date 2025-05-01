@@ -66,8 +66,10 @@ struct viki_ept {
 #define EPT_ENTRY_FLAGS2_BITS (5)
 #define EPT_ENTRY_FLAGS2_MASK (0xF800000000000000)
 
-#define PML4_SIZE ((unsigned long)(1024UL * 1024 * 1024 * 512))
-#define PDPT_SIZE ((unsigned long)(1024UL * 1024 * 1024))
+#define PML4_SIZE ((unsigned long)(1024UL * 1024 * 1024 * 512))  // 512gb
+#define PDPT_SIZE ((unsigned long)(1024UL * 1024 * 1024))  // 1gb
+#define PD_SIZE ((unsigned long)(1024UL * 1024 * 2))  // 2mb
+#define PT_SIZE ((unsigned long)(1024UL * 4))  // 4kb
 // ----- EPT handling end --------
 
 static inline unsigned long long notrace __rdmsr1(unsigned int msr)

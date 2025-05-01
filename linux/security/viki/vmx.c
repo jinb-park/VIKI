@@ -18,57 +18,177 @@ static unsigned char viki_msr_bitmap[4096] VIKI_DATA_ALIGNED = {0,};
 // todo: it's limited to single cpu now. we should support SMP later.
 static struct guest_registers gregs VIKI_DATA_ALIGNED = {0};
 
-// guest vm stack
-#define GUEST_STACK_SIZE (1024 * 1024 * 32)
-static unsigned char viki_guest_stack[GUEST_STACK_SIZE] VIKI_DATA_ALIGNED = {0,};
-
 // ept
 struct viki_ept g_pml4 VIKI_DATA_ALIGNED = {0,};
 struct viki_ept g_pdpt VIKI_DATA_ALIGNED = {0,};
+struct viki_ept g_pd VIKI_DATA_ALIGNED = {0,};
+struct viki_ept g_pt_code VIKI_DATA_ALIGNED = {0,};
+struct viki_ept g_pt_data VIKI_DATA_ALIGNED = {0,};
+
+// test data
+unsigned long viki_test_data VIKI_DATA = 0;
 // ------------- VIKI data end ---------------------------
 
+// guest vm stack:
+// -- this doesn't need to be protected as is for guest execution
+//    so it's not marked as VIKI_DATA_ALIGNED
+#define GUEST_STACK_SIZE (1024 * 1024 * 32)
+static unsigned char viki_guest_stack[GUEST_STACK_SIZE] __attribute__((aligned(4096))) = {0,};
+
+// declarations
 void viki_rest_init(void);
+extern char _text[], _end[];
+extern char _viki_text_start[], _viki_text_end[];
+extern char _viki_data_start[], _viki_data_end[];
 
 // -------------- EPT handling start ---------------------
-static inline bool ept_set_rwx(unsigned long start_pa, unsigned long end_pa)
+static inline bool viki_ept_set(unsigned long start_pa, unsigned long end_pa)
 {
-	unsigned long pml4_entry = 0x0;
-	unsigned long pdpt_entry = 0x0;
-	unsigned long pdpt_addr = 0x0;
+	unsigned long entry = 0x0;
+	unsigned long addr = 0x0;
 
-	unsigned long permission = 0x7;
+	unsigned long permission_rwx = 0x7;  // R[0] W[1] X[2]
+	unsigned long permission_rx = 0x5;
+	unsigned long permission_r = 0x1;
+	unsigned long permission_rw = 0x3;
+	unsigned long permission_zero = 0x0;
 	unsigned long memory_type = 0x0;
 	unsigned long page_size_bit = 0x80; // 1 << 7
-	int i;
+
+	unsigned long kernel_start_pa, kernel_end_pa;
+	unsigned long viki_start_pa, viki_end_pa;
+	int offset, i;
 
 	if ((start_pa % PML4_SIZE != 0) || (end_pa % PML4_SIZE != 0)) {
 		viki_log_err("viki: pa is not aligned with PML4_SIZE\n");
 		return false;
 	}
 	if (((end_pa - start_pa) / PML4_SIZE) != 1) {
-		viki_log_err("viki: only supports 512GB\n");
+		viki_log_err("viki: only supports up to 512GB\n");
 		return false;
 	}
 
 	// we all do identity mapping where gpa == pa
+
+	// ------------------------------------------------
 	// 1. PML4 mapping. One PML4 entry is for 512gb
-	pml4_entry |= permission;
-	pml4_entry |= (unsigned long)virt_to_phys(&g_pdpt);
-	g_pml4.entries[0].val = pml4_entry;
+	// ------------------------------------------------
+	entry |= permission_rwx;
+	entry |= (unsigned long)virt_to_phys(&g_pdpt);
+	g_pml4.entries[0].val = entry;
 
+	// ------------------------------------------------
 	// 2. PDPT mapping. One entry is for 1gb
-	// identity mapping here
-	for (pdpt_addr = 0x0, i = 0; pdpt_addr < PML4_SIZE; pdpt_addr += PDPT_SIZE, i++) {
-		pdpt_entry = 0x0;
-		pdpt_entry |= pdpt_addr;  // phy_address setting
-		pdpt_entry |= permission;
-		pdpt_entry |= page_size_bit;
-
-		g_pdpt.entries[i].val = pdpt_entry;
+	// ------------------------------------------------
+	//    first of all, it does RWX identity mapping for 512gb
+	for (addr = 0x0, i = 0; addr < PML4_SIZE; addr += PDPT_SIZE, i++) {
+		entry = 0x0;
+		entry |= addr;  // phy_address setting
+		entry |= permission_rwx;
+		entry |= page_size_bit;
+		g_pdpt.entries[i].val = entry;
 		//g_pdpt.entries[i].val = 0x00; // test: it should trigger VM exit reason 48 (EXIT_REASON_EPT_VIOLATION)
 	}
 
-	viki_log_info("viki: ept_set_rwx end: %lx - %lx\n", start_pa, end_pa);
+	// ------------------------------------------------
+	// 3. create a PD table for the current kernel region
+	// ------------------------------------------------
+	kernel_start_pa = (unsigned long)virt_to_phys(_text);
+	kernel_end_pa = (unsigned long)virt_to_phys(_end);
+	offset = (int)(kernel_start_pa >> 30);  // get the index at PDPT table
+
+	viki_log_info("viki: kernel_pa: %lx - %lx, index: %d\n", kernel_start_pa, kernel_end_pa, offset);
+	if (kernel_end_pa - kernel_start_pa > PDPT_SIZE) {
+		viki_log_err("viki: only supports kernel memory up to 1GB\n");
+		return false;
+	}
+
+	// build a PDPT entry:
+	// -- do not set page_size_bit here to have it point to a PD table
+	entry = 0x0;
+	entry |= (unsigned long)virt_to_phys(&g_pd);
+	entry |= permission_rwx;
+	g_pdpt.entries[offset].val = entry;
+
+	// build a PD table:
+	// -- initialize all PD entries as not table.
+	for (addr = (unsigned long)(offset * PDPT_SIZE), i = 0; addr < (unsigned long)((offset + 1) * PDPT_SIZE); addr += PD_SIZE, i++) {
+		entry = 0x0;
+		entry |= addr;
+		entry |= permission_rwx;
+		entry |= page_size_bit;
+		g_pd.entries[i].val = entry;
+	}
+
+	// ------------------------------------------------
+	// 4. create a PT table for VIKI code region
+	// ------------------------------------------------
+	viki_start_pa = (unsigned long)virt_to_phys(_viki_text_start);
+	viki_end_pa = (unsigned long)virt_to_phys(_viki_text_end);
+	offset = (int)(viki_start_pa >> 21);  // get the index at PT table
+
+	viki_log_info("viki: viki code region: %lx - %lx, index: %d\n", viki_start_pa, viki_end_pa, offset);
+	if (viki_end_pa - viki_start_pa > PD_SIZE) {
+		viki_log_err("viki: only supports viki code memory up to 2MB\n");
+		return false;
+	}
+
+	// build a PM entry:
+	// -- do not set page_size_bit here to have it point to a PT table
+	entry = 0x0;
+	entry |= (unsigned long)virt_to_phys(&g_pt_code);
+	entry |= permission_rwx;
+	g_pd.entries[offset].val = entry;
+
+	// build a PT table:
+	// -- initialize PT entries for VIKI code region as no access permission
+	// -- it means the guest context is never be able to access VIKI code region.
+	for (addr = (unsigned long)(offset * PD_SIZE), i = 0; addr < (unsigned long)((offset + 1) * PD_SIZE); addr += PT_SIZE, i++) {
+		entry = 0x0;
+		entry |= addr;
+		if (addr >= viki_start_pa && addr < viki_end_pa)
+			entry |= permission_zero;
+		else
+			entry |= permission_rwx;
+		entry |= page_size_bit;
+		g_pt_code.entries[i].val = entry;
+	}
+
+	// ------------------------------------------------
+	// 5. create a PT table for VIKI data region
+	// ------------------------------------------------
+	viki_start_pa = (unsigned long)virt_to_phys(_viki_data_start);
+	viki_end_pa = (unsigned long)virt_to_phys(_viki_data_end);
+	offset = (int)(viki_start_pa >> 21);  // get the index at PT table
+
+	viki_log_info("viki: viki data region: %lx - %lx, index: %d\n", viki_start_pa, viki_end_pa, offset);
+	if (viki_end_pa - viki_start_pa > PD_SIZE) {
+		viki_log_err("viki: only supports viki data memory up to 2MB\n");
+		return false;
+	}
+
+	// build a PM entry:
+	// -- do not set page_size_bit here to have it point to a PT table
+	entry = 0x0;
+	entry |= (unsigned long)virt_to_phys(&g_pt_data);
+	entry |= permission_rwx;
+	g_pd.entries[offset].val = entry;
+
+	// build a PT table:
+	// -- initialize PT entries for VIKI data region as read access permission
+	// -- it means the guest context is never be able to access VIKI data region.
+	for (addr = (unsigned long)(offset * PD_SIZE), i = 0; addr < (unsigned long)((offset + 1) * PD_SIZE); addr += PT_SIZE, i++) {
+		entry = 0x0;
+		entry |= addr;
+		if (addr >= viki_start_pa && addr < viki_end_pa)
+			entry |= permission_r;
+		else
+			entry |= permission_rw;
+		entry |= page_size_bit;
+		g_pt_data.entries[i].val = entry;
+	}
+
+	viki_log_info("viki: viki_ept_set end: %lx - %lx\n", start_pa, end_pa);
 	return true;
 }
 // -------------- EPT handling end ---------------------
@@ -145,6 +265,10 @@ void VIKI_CODE viki_handle_vmexit(unsigned long reason, struct guest_registers *
 
 		// skip instruction
 		vmwrite(GUEST_RIP, vmreadz(GUEST_RIP) + 2);
+	}
+	else if (reason == EXIT_REASON_EPT_VIOLATION) {
+		viki_log_info("viki: ept violation at %lx, rbx: %lx\n", vmreadz(GUEST_RIP), gr->rbx);
+		while(1) { ; }
 	}
 	else {
 		viki_log_info("viki: exit reason %ld not supported\n", reason);
@@ -683,7 +807,7 @@ bool VIKI_CODE viki_alloc(void)
 
 bool VIKI_CODE viki_init_ctrl(void)
 {
-	if (!ept_set_rwx(0, PML4_SIZE)) {
+	if (!viki_ept_set(0, PML4_SIZE)) {
 		return false;
 	}
 	if (!init_vmcs_control()) {

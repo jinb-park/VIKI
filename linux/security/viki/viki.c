@@ -24,8 +24,8 @@ extern char _viki_text_start[], _viki_text_end[];
 extern char _viki_data_start[], _viki_data_end[];
 
 // -------------- VIKI data start ---------------------
-#define HOST_STACK_SIZE (1024 * 1024)
-#define HOST_STACK_START (1024 * 512)
+#define HOST_STACK_SIZE (1024 * 512)
+#define HOST_STACK_START (1024 * 256)
 
 // viki host stack
 static unsigned char viki_host_stack[HOST_STACK_SIZE] VIKI_DATA_ALIGNED = {0,};
